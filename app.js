@@ -40,7 +40,7 @@ function gruposSetups() {
  * `index.html`: si en el telefono sale otra, es que esta sirviendo una copia guardada y lo que hay
  * que hacer es cerrar la app del todo y volver a abrirla, no buscar el fallo en la base.
  */
-const APP_VER = "202611301915";
+const APP_VER = "202611301918";
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -998,14 +998,47 @@ function viewPanel(v) {
     // El flujo se pide DESPUES de pintar y se repinta solo: asi la pagina no espera por el, y una
     // caida de esta consulta no deja el panel en blanco. El barrido escribe cada 2 minutos, asi
     // que mirar cada 30 segundos es de sobra y no cuesta nada (27 filas).
+    /**
+     * EL REFRESCO DE LAS FICHAS, SIN REHACER LA SECCION (30/11/2026).
+     *
+     * Antes esto reemplazaba `#flujoSec` ENTERO cada 30 segundos: 27 fichas con su histograma en
+     * SVG, tiradas y vueltas a crear aunque no hubiera cambiado una coma. Eso es el parpadeo que
+     * el dueño veia en la pestaña Panel, y era mio, del 27/11.
+     *
+     * Ahora se compara ficha a ficha y se cambia SOLO la que de verdad es distinta. En un barrido
+     * normal se mueven dos o tres de las veintisiete, asi que las demas ni se tocan: no parpadean,
+     * no pierden el scroll y no se traga la seleccion de texto.
+     *
+     * Si cambia el CONJUNTO -aparece o desaparece un activo, o cambia el orden, que depende de
+     * quien entraria primero- entonces si hay que rehacer la seccion, porque ha cambiado lo que
+     * HAY y no solo lo que vale. Es la misma regla que `ponAlDia`.
+     */
     const refrescaFlujo = async () => {
       await cargarFlujo();
       const actual = document.getElementById("flujoSec");
       if (!actual) return;
       const nueva = document.createElement("div");
       nueva.innerHTML = flujoHTML();
-      actual.replaceWith(nueva.firstElementChild);
-      engancharFlujo(v);
+      const secNueva = nueva.firstElementChild;
+      const fichas = [...actual.querySelectorAll("[data-ficha]")];
+      const fichasNuevas = [...secNueva.querySelectorAll("[data-ficha]")];
+      const mismas = fichas.length === fichasNuevas.length &&
+        fichas.every((e, i) => e.dataset.ficha === fichasNuevas[i].dataset.ficha);
+      if (!mismas) {
+        actual.replaceWith(secNueva);
+        engancharFlujo(v);
+        return;
+      }
+      let cambiadas = 0;
+      for (let i = 0; i < fichas.length; i++) {
+        if (fichas[i].outerHTML === fichasNuevas[i].outerHTML) continue;
+        // No se toca una ficha cuyo boton tiene el foco: seria quitarle el dedo de encima.
+        if (fichas[i].contains(document.activeElement)) continue;
+        fichas[i].replaceWith(fichasNuevas[i]);
+        cambiadas++;
+      }
+      // La cabecera lleva el numero de activos; si no cambio ninguna ficha tampoco cambio ella.
+      if (cambiadas) engancharFlujo(v);
     };
     refrescaFlujo();
     clearInterval(FLUJO.t);
@@ -1970,7 +2003,7 @@ function fichaFlujoHTML(f) {
     ? `<span class="flujo-ver si">ENTRARÍA ${esc(f.dir ?? "")}</span>`
     : `<span class="flujo-ver no">no entra</span>`;
 
-  return `<article class="card flujo-ficha">
+  return `<article class="card flujo-ficha" data-ficha="${esc(f.symbol)}">
     <div class="flujo-cab">
       <b class="sym">${esc(f.symbol)}</b>
       <span class="precio num">${fNum(spot, 2)}</span>
