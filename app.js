@@ -40,7 +40,7 @@ function gruposSetups() {
  * `index.html`: si en el telefono sale otra, es que esta sirviendo una copia guardada y lo que hay
  * que hacer es cerrar la app del todo y volver a abrirla, no buscar el fallo en la base.
  */
-const APP_VER = "202611301907";
+const APP_VER = "202611301915";
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -261,16 +261,20 @@ function subscribe() {
     // escriben los numeros. Antes esto hacia un `render()` entero cada 30 segundos, que destruye
     // los graficos y vuelve a dibujar la pagina: el mismo parpadeo, mas espaciado.
     window.__ttxRefresco = setInterval(async () => {
-      const antes = huellaTrades(S.trades);
+      const antes = huellaVista();
       await loadAll();
-      if (antes !== huellaTrades(S.trades) || !repintarVivo()) render();
+      ponAlDia(antes);
     }, 30000);
   }
   if (channel) sb.removeChannel(channel);
   let pending;
   const refresh = () => {
     clearTimeout(pending);
-    pending = setTimeout(async () => { await loadAll(); render(); }, 600);
+    pending = setTimeout(async () => {
+      const antes = huellaVista();
+      await loadAll();
+      ponAlDia(antes);
+    }, 600);
   };
   // LAS OPERACIONES VAN POR LA VIA LIGERA. Son las que llegan cada segundo y medio.
   let pendienteVivo;
@@ -280,7 +284,10 @@ function subscribe() {
   };
   channel = sb.channel("live")
     .on("postgres_changes", { event: "*", schema: "public", table: "trades", filter: `user_id=eq.${S.user.id}` }, vivo)
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "trade_events", filter: `user_id=eq.${S.user.id}` }, refresh)
+    // `trade_events` YA NO SE ESCUCHA (30/11/2026). El panel **no lee esa tabla en ningun sitio**:
+    // estaba rehaciendo la pagina entera por datos que no se pintan. Normalmente pasaba poco; el
+    // dia que el broker falla, el vigilante escribe un evento de error por cada posicion abierta
+    // en cada vuelta -seis por minuto con tres abiertas- y la pantalla no paraba quieta.
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "signals" }, refresh)
     .subscribe();
 }
@@ -413,6 +420,46 @@ function renderNewPassword() {
 const huellaTrades = (ts) => ts.map((x) => `${x.id}:${x.status}`).join(",");
 
 /**
+ * LO QUE, SI CAMBIA, OBLIGA A REHACER LA PANTALLA. Un numero que se mueve NO esta aqui.
+ *
+ * Su queja del 30/11/2026: *"quiero que soluciones ese repintado de la plataforma, me vuelve loco;
+ * que trabaje como todas las apps, sin ese repintado constante por cambio de numero"*.
+ *
+ * La regla es: un dato que solo cambia un NUMERO ya pintado se escribe encima (`repintarVivo`);
+ * solo se rehace la pagina cuando cambia lo que HAY, no lo que vale. Y las señales solo cuentan
+ * en su pestaña, porque en las demas no se pintan: una señal nueva mientras estas en
+ * Configuracion no tiene por que tocarte la pantalla.
+ */
+function huellaVista() {
+  return [
+    S.tab,
+    huellaTrades(S.trades ?? []),
+    S.tab === "sig" ? (S.signals ?? []).map((x) => x.id).join(",") : "",
+    (S.watch ?? []).map((w) => `${w.symbol}:${w.active}`).join(","),
+    S.profile?.role ?? "",
+    String(S.settings?.enabled ?? ""),
+    String(S.settings?.has_keys ?? ""),
+  ].join("|");
+}
+
+/**
+ * PONERSE AL DIA SIN REHACER NADA SI NO HACE FALTA.
+ *
+ * Aqui estaba el otro agujero: antes, cuando la huella no habia cambiado, se intentaba el
+ * repintado ligero y **si esa pestaña no tenia numeros vivos se rehacia la pagina entera igual**
+ * (`|| !repintarVivo()`). O sea que en Configuracion, donde no hay ni un numero vivo, CUALQUIER
+ * aviso reconstruia la pantalla. Si no ha cambiado la estructura y no hay nada vivo que escribir,
+ * lo correcto es no hacer nada.
+ */
+function ponAlDia(huellaAntes) {
+  if (huellaAntes !== huellaVista()) {
+    render();
+    return;
+  }
+  repintarVivo();
+}
+
+/**
  * ESCRIBE EL NUMERO, NO REHACE EL NODO. Aqui estaba el parpadeo.
  *
  * La version anterior repintaba tres bloques con `innerHTML` cada segundo y medio. Reemplazar
@@ -493,9 +540,9 @@ async function refrescoVivo() {
   const { data } = await sb.from("mis_operaciones").select("*").eq("user_id", S.user.id)
     .order("opened_at", { ascending: false }).limit(1000);
   if (!data) return;
-  const antes = huellaTrades(S.trades);
+  const antes = huellaVista();
   S.trades = data;
-  if (antes !== huellaTrades(S.trades) || !repintarVivo()) render();
+  ponAlDia(antes);
 }
 
 /**
