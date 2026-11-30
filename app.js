@@ -40,7 +40,7 @@ function gruposSetups() {
  * `index.html`: si en el telefono sale otra, es que esta sirviendo una copia guardada y lo que hay
  * que hacer es cerrar la app del todo y volver a abrirla, no buscar el fallo en la base.
  */
-const APP_VER = "202611271010";
+const APP_VER = "202611301907";
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -531,7 +531,53 @@ function vigilarTablas() {
   addEventListener("resize", pronto, { passive: true });
 }
 
+/**
+ * ¿ESTÁ EL USUARIO ESCRIBIENDO AHORA MISMO EN UN CAMPO?
+ *
+ * Solo campos de TEXTO: un `select`, una casilla o un botón no tienen nada a medias que perder, y
+ * aplazar el repintado con un desplegable enfocado dejaría la pantalla quieta sin motivo.
+ */
+function estaEscribiendo() {
+  const el = document.activeElement;
+  if (!el || el === document.body) return false;
+  if (el.isContentEditable) return true;
+  const tag = (el.tagName || "").toLowerCase();
+  if (tag === "textarea") return true;
+  if (tag !== "input") return false;
+  return !["button", "submit", "reset", "checkbox", "radio", "range", "file"].includes(
+    (el.type || "text").toLowerCase(),
+  );
+}
+
+let repintadoAplazado = null;
+
+/**
+ * EL REPINTADO NO PUEDE COMERSE LO QUE EL DUEÑO ESTÁ ESCRIBIENDO (30/11/2026).
+ *
+ * SU AVISO, con el bot caído y mientras intentaba reconectar el broker: *"esto sigue intermitente,
+ * no me deja copiar y pegar el token"*.
+ *
+ * QUÉ PASABA: siendo admin, el panel se suscribe a `trades`, `trade_events` y `signals`, y cada
+ * aviso dispara un `render()` entero, que reescribe el `innerHTML` de la página. Si en ese momento
+ * había un formulario a medias —el del broker, por ejemplo— el campo se destruía con lo que
+ * llevara dentro. Normalmente pasa poco y parece un parpadeo; **el día que el broker falla pasa
+ * cada pocos segundos**, porque el vigilante escribe un evento de error por cada posición abierta
+ * en cada vuelta. O sea: justo cuando hay que reconectar es cuando resulta imposible.
+ *
+ * LA REGLA: si hay un campo de texto enfocado, el repintado se aplaza y se vuelve a intentar. Los
+ * datos de la pantalla pueden esperar un segundo y medio; lo que el dueño está tecleando, no.
+ * Al soltar el campo entra el repintado aplazado y la pantalla se pone al día sola.
+ *
+ * NO SE PIERDE NINGÚN REFRESCO: la vía ligera (`refrescoVivo`) solo reescribe números y no toca la
+ * estructura, así que sigue corriendo sin aplazarse.
+ */
 function render() {
+  if (estaEscribiendo()) {
+    clearTimeout(repintadoAplazado);
+    repintadoAplazado = setTimeout(render, 1500);
+    return;
+  }
+  clearTimeout(repintadoAplazado);
   S.charts.forEach((c) => c.destroy());
   S.charts = [];
   const st = S.settings ?? {};
